@@ -28,6 +28,19 @@ pub struct Job {
     pub attempts: usize,
 }
 
+type LeasedJobRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    usize,
+);
+
 impl StateStore {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -286,7 +299,7 @@ impl StateStore {
         let expired = (now - Duration::seconds(lease_seconds)).to_rfc3339();
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        let row:Option<(String,String,String,String,String,String,String,String,String,usize)>=tx.query_row("SELECT job_id,operation,input_hash,artifact_path,processor_id,model_version,prompt_version,options_json,status,attempts FROM jobs WHERE operation LIKE ? AND (status='pending' OR (status='leased' AND leased_at<?)) ORDER BY created_at LIMIT 1",params![format!("{operation_prefix}%"),expired],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?))).optional()?;
+        let row: Option<LeasedJobRow> = tx.query_row("SELECT job_id,operation,input_hash,artifact_path,processor_id,model_version,prompt_version,options_json,status,attempts FROM jobs WHERE operation LIKE ? AND (status='pending' OR (status='leased' AND leased_at<?)) ORDER BY created_at LIMIT 1",params![format!("{operation_prefix}%"),expired],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?))).optional()?;
         let Some(v) = row else {
             tx.commit()?;
             return Ok(None);
