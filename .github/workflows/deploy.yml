@@ -30,6 +30,7 @@ env:
 
 jobs:
   publish-and-smoke:
+    if: ${{ vars.AWS_DEPLOY_ROLE_ARN != '' }}
     runs-on: ubuntu-latest
     environment: production
     steps:
