@@ -542,17 +542,16 @@ impl CoreEngine {
             Some(&artifact_dir.display().to_string()),
         )?;
 
-        let raw_object = self
+        let (raw_object_sha256, raw_object) = self
             .artifacts
-            .put_object(fetched.raw_html.as_bytes(), "html")?
-            .1;
+            .put_object(fetched.raw_html.as_bytes(), "html")?;
         let texts = rows
             .iter()
             .map(|row| row["text"].clone())
             .collect::<Vec<_>>();
         let request = WorkerRequest::new(
             "text.embed_batch",
-            content_hash(&fetched.title, &markdown),
+            raw_object_sha256,
             &raw_object,
             "fastembed-text",
             &self.config.index.text_embedding_model,
@@ -742,11 +741,11 @@ impl CoreEngine {
         if !workers_enabled(&self.config) {
             anyhow::bail!("text query embedding requires the balanced ML worker");
         }
-        let artifact = self.artifacts.put_object(query.as_bytes(), "txt")?.1;
+        let (artifact_sha256, artifact) = self.artifacts.put_object(query.as_bytes(), "txt")?;
         let mut worker = WorkerClient::new(&self.config, self.state.clone(), "ml");
         let request = WorkerRequest::new(
             "text.embed_batch",
-            content_hash("query", query),
+            artifact_sha256,
             &artifact,
             "fastembed-text",
             &self.config.index.text_embedding_model,
@@ -788,7 +787,8 @@ impl CoreEngine {
         std::fs::create_dir_all(&temporary)?;
         let mut inputs = Vec::<PathBuf>::new();
         let mut pending = Vec::new();
-        let placeholder = self.artifacts.put_object(b"browser-render", "txt")?.1;
+        let (placeholder_sha256, placeholder) =
+            self.artifacts.put_object(b"browser-render", "txt")?;
         let mut browser = WorkerClient::new(&self.config, self.state.clone(), "browser");
         for (order, page) in pages.iter().enumerate() {
             let separator = temporary.join(format!("{order:05}-separator.pdf"));
@@ -802,7 +802,7 @@ impl CoreEngine {
             let visual = temporary.join(format!("{order:05}-visual.pdf"));
             let request = WorkerRequest::new(
                 "browser.render",
-                page["content_hash"].as_str().unwrap_or("unknown"),
+                &placeholder_sha256,
                 &placeholder,
                 "crawl4ai-obscura",
                 "v0.2.0",
@@ -916,11 +916,11 @@ impl CoreEngine {
             issues.push("identity processing requires authorization and admin confirmation".into());
         }
         if pull_models && workers_enabled(&self.config) {
-            let path = self.artifacts.put_object(b"model-preflight", "txt")?.1;
+            let (artifact_sha256, path) = self.artifacts.put_object(b"model-preflight", "txt")?;
             let mut ml = WorkerClient::new(&self.config, self.state.clone(), "ml");
             let request = WorkerRequest::new(
                 "text.embed_batch",
-                "model-preflight",
+                artifact_sha256,
                 &path,
                 "fastembed-text",
                 &self.config.index.text_embedding_model,

@@ -17,7 +17,21 @@ if [[ -z "${VPC_ID}" || -z "${SUBNET_ID}" ]]; then
   exit 2
 fi
 
-aws sts get-caller-identity >/dev/null
+caller_arn="$(aws sts get-caller-identity --query Arn --output text)"
+if [[ "${caller_arn}" == arn:aws:iam::*:root ]]; then
+  cat >&2 <<'EOF'
+Refusing to bootstrap AWS with the account root identity.
+
+Configure an IAM Identity Center profile first:
+  aws configure sso --profile mmrag-admin
+  aws sso login --profile mmrag-admin
+  export AWS_PROFILE=mmrag-admin
+
+Then verify that `aws sts get-caller-identity --query Arn --output text`
+returns an assumed-role ARN, not arn:aws:iam::<account>:root.
+EOF
+  exit 3
+fi
 
 aws cloudformation deploy \
   --region "${AWS_REGION}" \
@@ -43,10 +57,19 @@ deploy_role_arn="$({
     --output text
 })"
 
-gh variable set AWS_REGION --repo "${GITHUB_OWNER}/${GITHUB_REPO}" --body "${AWS_REGION}"
-gh variable set AWS_STACK_NAME --repo "${GITHUB_OWNER}/${GITHUB_REPO}" --body "${AWS_STACK_NAME}"
-gh variable set AWS_DEPLOY_ROLE_ARN \
-  --repo "${GITHUB_OWNER}/${GITHUB_REPO}" \
-  --body "${deploy_role_arn}"
+set_repo_variable() {
+  local name="$1"
+  local value="$2"
+  local endpoint="repos/${GITHUB_OWNER}/${GITHUB_REPO}/actions/variables"
+  if gh api "${endpoint}/${name}" >/dev/null 2>&1; then
+    gh api --method PATCH "${endpoint}/${name}" -f name="${name}" -f value="${value}" >/dev/null
+  else
+    gh api --method POST "${endpoint}" -f name="${name}" -f value="${value}" >/dev/null
+  fi
+}
+
+set_repo_variable AWS_REGION "${AWS_REGION}"
+set_repo_variable AWS_STACK_NAME "${AWS_STACK_NAME}"
+set_repo_variable AWS_DEPLOY_ROLE_ARN "${deploy_role_arn}"
 
 echo "AWS foundation ready. GitHub Actions role: ${deploy_role_arn}"

@@ -18,17 +18,19 @@ pub struct StateStore {
 pub struct Job {
     pub job_id: String,
     pub operation: String,
-    pub input_hash: String,
-    pub artifact_path: String,
+    pub artifact_uri: String,
+    pub artifact_sha256: String,
     pub processor_id: String,
     pub model_version: String,
     pub prompt_version: String,
+    pub options_hash: String,
     pub options: Value,
     pub status: String,
     pub attempts: usize,
 }
 
 type LeasedJobRow = (
+    String,
     String,
     String,
     String,
@@ -51,6 +53,7 @@ impl StateStore {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.execute_batch(SCHEMA)?;
+        migrate_jobs_v2(&connection)?;
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
         })
@@ -269,7 +272,7 @@ impl StateStore {
     }
     pub fn enqueue(&self, job: &Job) -> Result<()> {
         let now = Utc::now().to_rfc3339();
-        self.db()?.execute("INSERT INTO jobs(job_id,operation,input_hash,artifact_path,processor_id,model_version,prompt_version,options_json,status,attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET status=CASE WHEN jobs.status='succeeded' THEN jobs.status ELSE 'pending' END,error_code=CASE WHEN jobs.status='succeeded' THEN jobs.error_code ELSE NULL END,updated_at=excluded.updated_at",params![job.job_id,job.operation,job.input_hash,job.artifact_path,job.processor_id,job.model_version,job.prompt_version,serde_json::to_string(&job.options)?,job.status,job.attempts,now,now])?;
+        self.db()?.execute("INSERT INTO jobs(job_id,operation,input_hash,artifact_path,artifact_uri,artifact_sha256,processor_id,model_version,prompt_version,options_hash,options_json,status,attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(job_id) DO UPDATE SET artifact_path=CASE WHEN jobs.status='succeeded' THEN jobs.artifact_path ELSE excluded.artifact_path END,artifact_uri=CASE WHEN jobs.status='succeeded' THEN jobs.artifact_uri ELSE excluded.artifact_uri END,artifact_sha256=CASE WHEN jobs.status='succeeded' THEN jobs.artifact_sha256 ELSE excluded.artifact_sha256 END,options_hash=CASE WHEN jobs.status='succeeded' THEN jobs.options_hash ELSE excluded.options_hash END,options_json=CASE WHEN jobs.status='succeeded' THEN jobs.options_json ELSE excluded.options_json END,status=CASE WHEN jobs.status='succeeded' THEN jobs.status ELSE 'pending' END,error_code=CASE WHEN jobs.status='succeeded' THEN jobs.error_code ELSE NULL END,updated_at=excluded.updated_at",params![job.job_id,job.operation,job.artifact_sha256,job.artifact_uri,job.artifact_uri,job.artifact_sha256,job.processor_id,job.model_version,job.prompt_version,job.options_hash,serde_json::to_string(&job.options)?,job.status,job.attempts,now,now])?;
         Ok(())
     }
     pub fn cached_job_result(&self, job_id: &str) -> Result<Option<Value>> {
@@ -299,7 +302,7 @@ impl StateStore {
         let expired = (now - Duration::seconds(lease_seconds)).to_rfc3339();
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        let row: Option<LeasedJobRow> = tx.query_row("SELECT job_id,operation,input_hash,artifact_path,processor_id,model_version,prompt_version,options_json,status,attempts FROM jobs WHERE operation LIKE ? AND (status='pending' OR (status='leased' AND leased_at<?)) ORDER BY created_at LIMIT 1",params![format!("{operation_prefix}%"),expired],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?))).optional()?;
+        let row: Option<LeasedJobRow> = tx.query_row("SELECT job_id,operation,artifact_uri,artifact_sha256,processor_id,model_version,prompt_version,options_hash,options_json,status,attempts FROM jobs WHERE operation LIKE ? AND (status='pending' OR (status='leased' AND leased_at<?)) ORDER BY created_at LIMIT 1",params![format!("{operation_prefix}%"),expired],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?))).optional()?;
         let Some(v) = row else {
             tx.commit()?;
             return Ok(None);
@@ -309,14 +312,15 @@ impl StateStore {
         Ok(Some(Job {
             job_id: v.0,
             operation: v.1,
-            input_hash: v.2,
-            artifact_path: v.3,
+            artifact_uri: v.2,
+            artifact_sha256: v.3,
             processor_id: v.4,
             model_version: v.5,
             prompt_version: v.6,
-            options: serde_json::from_str(&v.7)?,
+            options_hash: v.7,
+            options: serde_json::from_str(&v.8)?,
             status: "leased".into(),
-            attempts: v.9 + 1,
+            attempts: v.10 + 1,
         }))
     }
     pub fn finish_job(
@@ -361,7 +365,7 @@ impl StateStore {
 }
 
 const SCHEMA: &str = r#"
-CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL); INSERT INTO schema_version(version) SELECT 2 WHERE NOT EXISTS(SELECT 1 FROM schema_version);
+CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL); INSERT INTO schema_version(version) SELECT 3 WHERE NOT EXISTS(SELECT 1 FROM schema_version);
 CREATE TABLE IF NOT EXISTS pages(page_id TEXT PRIMARY KEY,url TEXT NOT NULL UNIQUE,title TEXT NOT NULL DEFAULT '',primary_tree_id TEXT NOT NULL,cross_tree_ids TEXT NOT NULL DEFAULT '[]',subtree_path TEXT NOT NULL DEFAULT '',content_hash TEXT,published_at TEXT,state TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,miss_count INTEGER NOT NULL DEFAULT 0,first_seen TEXT NOT NULL,last_seen TEXT NOT NULL,parent_url TEXT,depth INTEGER NOT NULL DEFAULT 0,artifact_dir TEXT);
 CREATE TABLE IF NOT EXISTS edges(source_url TEXT NOT NULL,target_url TEXT NOT NULL,last_seen TEXT NOT NULL,PRIMARY KEY(source_url,target_url));
 CREATE TABLE IF NOT EXISTS frontier(url TEXT PRIMARY KEY,parent_url TEXT,depth INTEGER NOT NULL,source TEXT NOT NULL,status TEXT NOT NULL,first_seen TEXT NOT NULL,last_seen TEXT NOT NULL);
@@ -369,7 +373,7 @@ CREATE TABLE IF NOT EXISTS runs(run_id TEXT PRIMARY KEY,started_at TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS chunks(block_id TEXT PRIMARY KEY,page_id TEXT NOT NULL,page_version TEXT NOT NULL,tree_id TEXT NOT NULL,modality TEXT NOT NULL,text TEXT NOT NULL,payload_json TEXT NOT NULL,text_vector TEXT,image_vector TEXT,active INTEGER NOT NULL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS chunks_filter ON chunks(tree_id,active);
 CREATE TABLE IF NOT EXISTS processor_cache(cache_key TEXT PRIMARY KEY,result_json TEXT NOT NULL,created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY,operation TEXT NOT NULL,input_hash TEXT NOT NULL,artifact_path TEXT NOT NULL,processor_id TEXT NOT NULL,model_version TEXT NOT NULL,prompt_version TEXT NOT NULL,options_json TEXT NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,leased_at TEXT,result_json TEXT,error_code TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY,operation TEXT NOT NULL,input_hash TEXT NOT NULL DEFAULT '',artifact_path TEXT NOT NULL DEFAULT '',artifact_uri TEXT NOT NULL DEFAULT '',artifact_sha256 TEXT NOT NULL DEFAULT '',processor_id TEXT NOT NULL,model_version TEXT NOT NULL,prompt_version TEXT NOT NULL,options_hash TEXT NOT NULL DEFAULT '',options_json TEXT NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,leased_at TEXT,result_json TEXT,error_code TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS jobs_dispatch ON jobs(status,operation,created_at);
 CREATE TABLE IF NOT EXISTS index_outbox(outbox_id TEXT PRIMARY KEY,operation TEXT NOT NULL,payload_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS people(person_id TEXT PRIMARY KEY,display_name TEXT NOT NULL,source_profile_url TEXT NOT NULL,public_role TEXT NOT NULL DEFAULT '',authorization_status TEXT NOT NULL,authorization_scope TEXT NOT NULL DEFAULT '',authorization_evidence TEXT NOT NULL DEFAULT '',approved_by TEXT,approved_at TEXT,revoked_at TEXT);
@@ -381,6 +385,66 @@ CREATE TABLE IF NOT EXISTS identity_links(link_id TEXT PRIMARY KEY,observation_i
 CREATE TABLE IF NOT EXISTS audit_log(audit_id TEXT PRIMARY KEY,action TEXT NOT NULL,actor TEXT NOT NULL,subject_type TEXT NOT NULL,subject_id TEXT NOT NULL,detail_json TEXT NOT NULL,created_at TEXT NOT NULL);
 "#;
 
+fn migrate_jobs_v2(connection: &Connection) -> Result<()> {
+    let columns = {
+        let mut statement = connection.prepare("PRAGMA table_info(jobs)")?;
+        let values = statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+        values
+    };
+    for (name, sql) in [
+        (
+            "artifact_uri",
+            "ALTER TABLE jobs ADD COLUMN artifact_uri TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "artifact_sha256",
+            "ALTER TABLE jobs ADD COLUMN artifact_sha256 TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "options_hash",
+            "ALTER TABLE jobs ADD COLUMN options_hash TEXT NOT NULL DEFAULT ''",
+        ),
+    ] {
+        if !columns.contains(name) {
+            connection.execute(sql, [])?;
+        }
+    }
+    connection.execute(
+        "UPDATE jobs SET artifact_uri=CASE WHEN artifact_path LIKE 'file://%' THEN artifact_path ELSE 'file://' || artifact_path END WHERE artifact_uri=''",
+        [],
+    )?;
+    connection.execute(
+        "UPDATE jobs SET artifact_sha256=input_hash WHERE artifact_sha256=''",
+        [],
+    )?;
+    let legacy_options = {
+        let mut statement =
+            connection.prepare("SELECT job_id,options_json FROM jobs WHERE options_hash=''")?;
+        let values = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        values
+    };
+    for (job_id, raw) in legacy_options {
+        let options: Value = serde_json::from_str(&raw)?;
+        let options_hash = hex::encode(sha2::Sha256::digest(serde_json::to_vec(&options)?));
+        connection.execute(
+            "UPDATE jobs SET options_hash=? WHERE job_id=?",
+            params![options_hash, job_id],
+        )?;
+    }
+    connection.execute(
+        "UPDATE jobs SET status='obsolete',error_code='protocol_v2_requeue_required' WHERE status IN ('pending','leased','failed') AND artifact_path!='' AND artifact_uri='file://' || artifact_path",
+        [],
+    )?;
+    connection.execute("UPDATE schema_version SET version=3", [])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,11 +454,12 @@ mod tests {
         Job {
             job_id: "stable-job".into(),
             operation: "image.ocr".into(),
-            input_hash: "abc".into(),
-            artifact_path: "/objects/abc.png".into(),
+            artifact_uri: "file:///objects/abc.png".into(),
+            artifact_sha256: "abc".into(),
             processor_id: "rapidocr".into(),
             model_version: "v1".into(),
             prompt_version: "".into(),
+            options_hash: "empty-options".into(),
             options: json!({}),
             status: "pending".into(),
             attempts: 0,
@@ -426,9 +491,54 @@ mod tests {
         state
             .finish_job("stable-job", None, Some("worker_crash"))
             .unwrap();
-        state.enqueue(&job()).unwrap();
+        let mut retry = job();
+        retry.artifact_uri = "file:///new-spool/abc.png".into();
+        state.enqueue(&retry).unwrap();
         let leased = state.lease("image.", 0).unwrap().unwrap();
         assert_eq!(leased.job_id, "stable-job");
+        assert_eq!(leased.artifact_uri, "file:///new-spool/abc.png");
         assert_eq!(leased.attempts, 1);
+    }
+
+    #[test]
+    fn protocol_v1_jobs_are_migrated_but_not_dispatched() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.sqlite3");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE schema_version(version INTEGER NOT NULL);
+                     INSERT INTO schema_version VALUES(2);
+                     CREATE TABLE jobs(
+                       job_id TEXT PRIMARY KEY, operation TEXT NOT NULL,
+                       input_hash TEXT NOT NULL, artifact_path TEXT NOT NULL,
+                       processor_id TEXT NOT NULL, model_version TEXT NOT NULL,
+                       prompt_version TEXT NOT NULL, options_json TEXT NOT NULL,
+                       status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+                       leased_at TEXT, result_json TEXT, error_code TEXT,
+                       created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                     );
+                     INSERT INTO jobs VALUES(
+                       'old-job','image.ocr','abc','/objects/abc.png','rapidocr','v1','',
+                       '{}','pending',0,NULL,NULL,NULL,'now','now'
+                     );",
+                )
+                .unwrap();
+        }
+        let state = StateStore::open(&path).unwrap();
+        let db = state.db().unwrap();
+        let row: (String, String, String, String, i64) = db
+            .query_row(
+                "SELECT artifact_uri,artifact_sha256,options_hash,status,(SELECT version FROM schema_version LIMIT 1) FROM jobs WHERE job_id='old-job'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "file:///objects/abc.png");
+        assert_eq!(row.1, "abc");
+        assert_eq!(row.2.len(), 64);
+        assert_eq!(row.3, "obsolete");
+        assert_eq!(row.4, 3);
     }
 }

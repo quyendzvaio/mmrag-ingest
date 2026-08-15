@@ -215,6 +215,9 @@ chỉ có Markdown và JSONL.
 
 ## 11. Implementation status
 
-Rust/local adapters và protocol v1 đã tồn tại. S3 store, SQS adapter và protocol v2 là seam mới
-cần triển khai ở milestone M1. Hạ tầng và deployment foundation có thể provision trước, nhưng
-không được quảng bá runtime distributed là hoàn tất cho đến khi parity/idempotency tests qua.
+Rust/local adapters và worker protocol v2 local đã tồn tại. Protocol v2 dùng `artifact_uri`,
+`artifact_sha256`, `options_hash` và deterministic job identity; local worker chỉ resolve
+`file://` bên trong CAS rồi kiểm tra hash trước inference. S3 store và SQS adapter vẫn cần triển
+khai ở milestone M1; remote worker sẽ materialize `s3://` vào sandbox trước khi đi qua cùng
+validation interface. Hạ tầng và deployment foundation có thể provision trước, nhưng không
+được quảng bá runtime distributed là hoàn tất cho đến khi parity/idempotency tests qua.

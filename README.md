@@ -10,6 +10,7 @@ Framework Apache-2.0 thu thập và đồng bộ dữ liệu Multimodal-RAG theo
 - Yêu cầu sản phẩm và acceptance gates: [docs/PRD.md](docs/PRD.md)
 - Kiến trúc module/AWS: [docs/architecture.md](docs/architecture.md)
 - Runbook GitHub/AWS: [docs/deployment.md](docs/deployment.md)
+- Tiến độ triển khai: [GitHub milestones](https://github.com/quyendzvaio/mmrag-ingest/milestones)
 
 ```text
 Python SDK / Rust CLI

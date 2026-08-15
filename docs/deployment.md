@@ -7,9 +7,61 @@
 - Region mặc định của dự án là `ap-southeast-1`.
 - Không tạo `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` trong GitHub Secrets.
 
-## 1. Tạo GitHub repository
+## 0. Chuyển khỏi AWS root bằng IAM Identity Center
+
+Không chạy bootstrap bằng account root. Root chỉ dùng cho thao tác cấp account ban đầu và phải
+bật MFA. Cách khuyến nghị cho người vận hành là IAM Identity Center với credential ngắn hạn:
+
+1. Đăng nhập AWS Console bằng root lần cuối, mở **IAM Identity Center** và chọn **Enable**.
+2. Trong **Users**, tạo user quản trị riêng, ví dụ `quyen-admin`, với email do bạn kiểm soát.
+3. Trong **Permission sets**, tạo permission set `AdministratorAccess` dùng AWS managed policy
+   cùng tên. Đây là quyền bootstrap ban đầu; sau M1 có thể thu hẹp theo change set thực tế.
+4. Trong **AWS accounts**, chọn account `377418125771`, chọn **Assign users or groups**, gán
+   `quyen-admin` với permission set vừa tạo.
+5. Trong phần **Settings** của IAM Identity Center, sao chép **AWS access portal URL** và ghi
+   lại Region nơi Identity Center được bật.
+
+Trên máy local chạy:
+
+```bash
+aws configure sso --profile mmrag-admin
+```
+
+Nhập lần lượt:
+
+```text
+SSO session name: mmrag
+SSO start URL: <AWS access portal URL ở bước 5>
+SSO region: <Region của IAM Identity Center>
+SSO registration scopes: sso:account:access
+CLI default client Region: ap-southeast-1
+CLI default output format: json
+```
+
+Trình duyệt sẽ mở để đăng nhập và chọn account/role. Sau đó kích hoạt profile và kiểm tra:
+
+```bash
+aws sso login --profile mmrag-admin
+export AWS_PROFILE=mmrag-admin
+aws sts get-caller-identity --query Arn --output text
+```
+
+Kết quả đúng có dạng
+`arn:aws:sts::377418125771:assumed-role/AWSReservedSSO_AdministratorAccess_.../...`; nếu kết
+quả vẫn là `arn:aws:iam::377418125771:root` thì dừng lại. `bootstrap-aws.sh` cũng tự kiểm tra
+và từ chối account root. Không tạo access key dài hạn cho root hoặc user quản trị.
+
+Tài liệu AWS chính thức:
+
+- [Getting started with IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/getting-started.html)
+- [Configure IAM Identity Center authentication for AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html)
+- [IAM security best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html)
+
+## 1. GitHub repository
 
 Repository chuẩn là `quyendzvaio/mmrag-ingest`, public theo giấy phép Apache-2.0.
+
+Repository đã được tạo. Đoạn lệnh dưới đây chỉ dùng khi khởi tạo lại một repository mới:
 
 ```bash
 git init -b main

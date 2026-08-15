@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hashlib
+import json
 import os
 import shutil
 import struct
@@ -11,10 +13,11 @@ import tempfile
 import traceback
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import msgpack
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_FRAME = 32 * 1024 * 1024
 
 
@@ -34,14 +37,38 @@ class WorkerServer:
         self._models: dict[str, Any] = {}
 
     def _input_path(self, raw: str) -> Path:
-        path = Path(raw).resolve(strict=True)
+        parsed = urlsplit(raw)
+        if parsed.scheme != "file" or parsed.netloc not in {"", "localhost"}:
+            raise WorkerFailure(
+                "unsupported_artifact_scheme",
+                "local worker protocol v2 accepts file:// artifacts only",
+            )
+        path = Path(unquote(parsed.path)).resolve(strict=True)
         try:
             path.relative_to(self.cas_root)
         except ValueError as exc:
             raise WorkerFailure(
-                "path_outside_cas", "artifact_path must be inside CAS root"
+                "path_outside_cas", "artifact_uri must resolve inside CAS root"
             ) from exc
         return path
+
+    @staticmethod
+    def _options_hash(options: Any) -> str:
+        encoded = json.dumps(
+            options, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    @staticmethod
+    def _verify_artifact(path: Path, expected: str) -> None:
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        if digest.hexdigest() != expected:
+            raise WorkerFailure(
+                "artifact_hash_mismatch", "artifact bytes do not match artifact_sha256"
+            )
 
     def _output_path(self, raw: str) -> Path:
         path = Path(raw).resolve(strict=False)
@@ -64,6 +91,9 @@ class WorkerServer:
             request = msgpack.unpackb(await reader.readexactly(size), raw=False)
             if request.get("protocol_version") != PROTOCOL_VERSION:
                 raise WorkerFailure("protocol_mismatch", "unsupported worker protocol")
+            options = request.get("options", {})
+            if request.get("options_hash") != self._options_hash(options):
+                raise WorkerFailure("options_hash_mismatch", "worker options were modified")
             operation = str(request.get("operation", ""))
             if self.kind == "browser" and operation != "browser.render":
                 raise WorkerFailure("unsupported_operation", operation)
@@ -106,7 +136,8 @@ class WorkerServer:
         operation = request["operation"]
         if operation == "browser.render":
             return await self._browser_render(request)
-        path = self._input_path(request["artifact_path"])
+        path = self._input_path(request["artifact_uri"])
+        self._verify_artifact(path, request["artifact_sha256"])
         if operation == "document.parse":
             return await asyncio.to_thread(self._document_parse, path, request)
         if operation == "image.ocr":

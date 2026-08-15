@@ -143,6 +143,12 @@ Tên gần ảnh không tự động chứng minh danh tính.
 ## 8. Trạng thái hiện tại
 
 Rust core, Python worker, filesystem CAS, SQLite, Qdrant adapter và các model nền đã có
-scaffold. S3/SQS runtime, image occurrence evidence đầy đủ, SFace identity matching và query
-interface end-to-end vẫn là các milestone chưa hoàn tất. CI/CD chỉ được phép deploy foundation
-và smoke validation cho đến khi M1 đạt acceptance gate.
+scaffold. Worker protocol v2 local đã dùng artifact URI, kiểm tra artifact/options hash và
+định danh job theo toàn bộ processor contract; job protocol v1 được migrate thành `obsolete`
+thay vì dispatch lại. S3/SQS transport, image occurrence evidence đầy đủ, SFace identity
+matching và query interface end-to-end vẫn là các milestone chưa hoàn tất. CI/CD chỉ được phép
+deploy foundation và smoke validation cho đến khi M1 đạt acceptance gate.
+
+Backlog và acceptance checklist được theo dõi tại
+[GitHub milestones](https://github.com/quyendzvaio/mmrag-ingest/milestones); tài liệu này là
+nguồn yêu cầu, còn issue GitHub là nguồn trạng thái thực thi.

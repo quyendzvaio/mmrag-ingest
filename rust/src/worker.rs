@@ -5,6 +5,7 @@ use crate::{
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -15,19 +16,21 @@ use tokio::{
     process::{Child, Command},
     time::sleep,
 };
+use url::Url;
 
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorkerRequest {
     pub protocol_version: u16,
     pub job_id: String,
     pub operation: String,
-    pub input_hash: String,
-    pub artifact_path: String,
+    pub artifact_uri: String,
+    pub artifact_sha256: String,
     pub processor_id: String,
     pub model_version: String,
     pub prompt_version: String,
+    pub options_hash: String,
     pub options: Value,
 }
 
@@ -47,7 +50,7 @@ pub struct WorkerResponse {
 impl WorkerRequest {
     pub fn new(
         operation: impl Into<String>,
-        input_hash: impl Into<String>,
+        artifact_sha256: impl Into<String>,
         artifact_path: &Path,
         processor_id: impl Into<String>,
         model_version: impl Into<String>,
@@ -55,21 +58,36 @@ impl WorkerRequest {
         options: Value,
     ) -> Self {
         let operation = operation.into();
-        let input_hash = input_hash.into();
+        let artifact_sha256 = artifact_sha256.into();
         let processor_id = processor_id.into();
         let model_version = model_version.into();
         let prompt_version = prompt_version.into();
-        let identity =
-            format!("{operation}:{input_hash}:{processor_id}:{model_version}:{prompt_version}");
+        let absolute_path = if artifact_path.is_absolute() {
+            artifact_path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .expect("current directory is available")
+                .join(artifact_path)
+        };
+        let artifact_uri = Url::from_file_path(&absolute_path)
+            .expect("worker artifacts must resolve to a local absolute path")
+            .to_string();
+        let options_hash = hex::encode(Sha256::digest(
+            serde_json::to_vec(&options).expect("worker options must serialize"),
+        ));
+        let identity = format!(
+            "{operation}:{artifact_sha256}:{processor_id}:{model_version}:{prompt_version}:{options_hash}"
+        );
         Self {
             protocol_version: PROTOCOL_VERSION,
             job_id: uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, identity.as_bytes()).to_string(),
             operation,
-            input_hash,
-            artifact_path: artifact_path.display().to_string(),
+            artifact_uri,
+            artifact_sha256,
             processor_id,
             model_version,
             prompt_version,
+            options_hash,
             options,
         }
     }
@@ -77,11 +95,12 @@ impl WorkerRequest {
         Job {
             job_id: self.job_id.clone(),
             operation: self.operation.clone(),
-            input_hash: self.input_hash.clone(),
-            artifact_path: self.artifact_path.clone(),
+            artifact_uri: self.artifact_uri.clone(),
+            artifact_sha256: self.artifact_sha256.clone(),
             processor_id: self.processor_id.clone(),
             model_version: self.model_version.clone(),
             prompt_version: self.prompt_version.clone(),
+            options_hash: self.options_hash.clone(),
             options: self.options.clone(),
             status: "pending".into(),
             attempts: 0,
@@ -185,5 +204,46 @@ impl WorkerClient {
         self.state
             .finish_job(&request.job_id, Some(&response.result), None)?;
         Ok(response.result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn job_identity_includes_options_and_uses_file_uri() {
+        let directory = tempfile::tempdir().unwrap();
+        let artifact = directory.path().join("ảnh có dấu.png");
+        std::fs::write(&artifact, b"fixture").unwrap();
+        let first = WorkerRequest::new(
+            "image.ocr",
+            "abc",
+            &artifact,
+            "rapidocr",
+            "v1",
+            "",
+            json!({"tiles": false}),
+        );
+        let changed = WorkerRequest::new(
+            "image.ocr",
+            "abc",
+            &artifact,
+            "rapidocr",
+            "v1",
+            "",
+            json!({"tiles": true}),
+        );
+        assert!(first.artifact_uri.starts_with("file://"));
+        assert!(first
+            .artifact_uri
+            .contains("%E1%BA%A3nh%20c%C3%B3%20d%E1%BA%A5u"));
+        assert_eq!(
+            first.options_hash,
+            "ed8820251c30c8f5b3176932f2fbc4dfe3649f29f0d16befded17b79126220fb"
+        );
+        assert_ne!(first.options_hash, changed.options_hash);
+        assert_ne!(first.job_id, changed.job_id);
     }
 }
