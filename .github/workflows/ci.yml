@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.91"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install native test dependencies
+        run: sudo apt-get update && sudo apt-get install -y python3-dev
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Test
+        run: cargo test --locked --all-features
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v9
+        with:
+          enable-cache: true
+          prune-cache: true
+      - name: Install locked environment
+        run: uv sync --locked --extra python-fallback --dev
+      - name: Ruff
+        run: uv run ruff check src tests
+      - name: Test
+        run: uv run pytest
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v4
+      - name: Build ingestion image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: lite
+          push: false
+          tags: mmrag-ingestion:ci
+          cache-from: type=gha,scope=ingestion
+          cache-to: type=gha,mode=max,scope=ingestion
+      - name: Build services image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: balanced
+          push: false
+          tags: mmrag-services:ci
+          cache-from: type=gha,scope=services
+          cache-to: type=gha,mode=max,scope=services
+
+  cloudformation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate template syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          text = Path("infra/cloudformation/foundation.yaml").read_text()
+          required = ("ArtifactBucket", "EnrichmentJobsQueue", "GitHubDeployRole")
+          missing = [name for name in required if name not in text]
+          if missing:
+              raise SystemExit(f"missing resources: {missing}")
+          PY

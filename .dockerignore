@@ -1,0 +1,10 @@
+.venv
+.git
+.pytest_cache
+.ruff_cache
+target
+data
+**/__pycache__
+*.pyc
+src/mmrag_ingest/_native*.so
+*.pdf

@@ -1,0 +1,120 @@
+services:
+  ingest:
+    build:
+      context: .
+      target: balanced
+    environment:
+      MMRAG_WORKERS_ENABLED: "1"
+    volumes:
+      - ./sites:/app/sites:ro
+      - ${MMRAG_DATA_DIR:-./data}:/app/data
+      - model-cache:/models
+      - worker-sockets:/tmp/mmrag-workers
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    networks: [backend]
+
+  ingest-lite:
+    profiles: [lite]
+    build:
+      context: .
+      target: lite
+    working_dir: /app
+    volumes:
+      - ./sites:/app/sites:ro
+      - ${MMRAG_DATA_DIR:-./data}:/app/data
+    networks: [backend]
+
+  qdrant:
+    image: qdrant/qdrant:v1.18.3@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/6333"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    networks: [backend]
+
+  obscura:
+    profiles: [browser]
+    image: h4ckf0r0day/obscura:0.2.0@sha256:78c99ac89d010d444d96d85c183a2db912c41f807b7807d697df98ab7e4bd3c2
+    command: ["serve", "--port", "9222", "--host", "0.0.0.0", "--workers", "2"]
+    shm_size: 1gb
+    networks: [backend]
+
+  browser-worker:
+    profiles: [browser]
+    build:
+      context: .
+      target: browser-worker
+    command:
+      - --socket
+      - /tmp/mmrag-workers/browser.sock
+      - --cas-root
+      - /app/data/sict/objects
+      - --output-root
+      - /app/data/sict/worker-output
+      - --config
+      - /app/sites/sict.yaml
+    volumes:
+      - ./sites:/app/sites:ro
+      - ${MMRAG_DATA_DIR:-./data}:/app/data
+      - model-cache:/models
+      - worker-sockets:/tmp/mmrag-workers
+    depends_on:
+      obscura:
+        condition: service_started
+    networks: [backend]
+
+  local-layout-worker:
+    profiles: [local-layout]
+    build:
+      context: .
+      target: local-layout-worker
+    command:
+      - --socket
+      - /tmp/mmrag-workers/ml.sock
+      - --cas-root
+      - /app/data/sict/objects
+      - --output-root
+      - /app/data/sict/worker-output
+      - --config
+      - /app/sites/sict.yaml
+    volumes:
+      - ./sites:/app/sites:ro
+      - ${MMRAG_DATA_DIR:-./data}:/app/data
+      - model-cache:/models
+      - worker-sockets:/tmp/mmrag-workers
+    networks: [backend]
+
+  ingest-local-layout:
+    profiles: [local-layout]
+    build:
+      context: .
+      target: balanced
+    environment:
+      MMRAG_DOCUMENT_PARSER: docling
+      MMRAG_WORKERS_ENABLED: "1"
+      MMRAG_WORKERS_AUTOSTART: "0"
+    volumes:
+      - ./sites:/app/sites:ro
+      - ${MMRAG_DATA_DIR:-./data}:/app/data
+      - model-cache:/models
+      - worker-sockets:/tmp/mmrag-workers
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      local-layout-worker:
+        condition: service_started
+    networks: [backend]
+
+volumes:
+  model-cache:
+  qdrant-data:
+  worker-sockets:
+
+networks:
+  backend:
+    internal: false

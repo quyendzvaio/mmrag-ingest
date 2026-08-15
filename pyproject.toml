@@ -1,0 +1,110 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mmrag-ingest"
+version = "0.2.0"
+description = "Rust-orchestrated, tree-aware multimodal ingestion framework for RAG"
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+license = { file = "LICENSE" }
+authors = [{ name = "Multimodal RAG contributors" }]
+dependencies = [
+  "msgpack>=1.1,<2",
+  "PyYAML>=6,<7",
+]
+
+[project.optional-dependencies]
+python-fallback = [
+  "httpx>=0.28,<1",
+  "lxml>=5,<7",
+  "numpy>=1.26,<3",
+  "Pillow>=10,<13",
+  "pypdf>=5,<7",
+  "reportlab>=4,<5",
+]
+browser-minimal = ["playwright==1.62.0", "Pillow>=10,<13", "reportlab>=4,<5"]
+browser = [
+  "crawl4ai>=0.9,<1",
+  "reportlab>=4,<5",
+  "opencv-python==4.12.0.88",
+  "opencv-python-headless==4.12.0.88",
+]
+documents-lite = [
+  "pypdf>=5,<7",
+  "openpyxl>=3.1,<4",
+  "python-docx>=1.2,<2",
+  "python-pptx>=1,<2",
+]
+documents-local = [
+  "docling-slim[convert-core,format-pdf,format-office,models-local,feat-ocr-rapidocr-onnx]>=2.119,<3",
+  "torch==2.13.0+cpu",
+  "torchvision==0.28.0+cpu",
+]
+ocr-onnx = [
+  "onnxruntime>=1.23,<2",
+  "rapidocr>=3.9,<4",
+  "opencv-python==4.12.0.88",
+  "opencv-python-headless==4.12.0.88",
+]
+embeddings-onnx = ["fastembed>=0.8,<1"]
+vision = ["openai>=2,<3", "pydantic>=2,<3"]
+faces = ["opencv-python-headless>=4.9,<5", "cryptography>=42,<46"]
+balanced = [
+  "Pillow>=10,<13",
+  "pypdf>=5,<7",
+  "openpyxl>=3.1,<4",
+  "python-docx>=1.2,<2",
+  "python-pptx>=1,<2",
+  "onnxruntime>=1.23,<2",
+  "rapidocr>=3.9,<4",
+  "opencv-python==4.12.0.88",
+  "opencv-python-headless==4.12.0.88",
+  "fastembed>=0.8,<1",
+]
+full-local = [
+  "Pillow>=10,<13",
+  "pypdf>=5,<7",
+  "openpyxl>=3.1,<4",
+  "python-docx>=1.2,<2",
+  "python-pptx>=1,<2",
+  "crawl4ai>=0.9,<1",
+  "opencv-python==4.12.0.88",
+  "opencv-python-headless==4.12.0.88",
+  "docling-slim[convert-core,format-pdf,format-office,models-local,feat-ocr-rapidocr-onnx]>=2.119,<3",
+  "fastembed>=0.8,<1",
+  "torch==2.13.0+cpu",
+  "torchvision==0.28.0+cpu",
+]
+
+[project.scripts]
+mmrag-ingest = "mmrag_ingest.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2", "ruff>=0.12,<1", "maturin>=1.8,<2"]
+
+[tool.maturin]
+python-source = "src"
+module-name = "mmrag_ingest._native"
+features = ["python", "qdrant"]
+include = ["LICENSE", "SECURITY.md"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+torchvision = [{ index = "pytorch-cpu" }]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

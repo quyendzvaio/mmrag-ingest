@@ -1,0 +1,162 @@
+site_id: sict
+root_urls:
+  - https://sict.haui.edu.vn/vn
+allowed_domains:
+  - sict.haui.edu.vn
+data_dir: ../data
+language: vi
+bootstrap_since: 2022-01-01
+
+excluded_url_patterns:
+  - "*/tags*"
+  - "*/search*"
+  - "*/content/*"
+  - "*/dnn/*"
+  - "mailto:*"
+  - "javascript:*"
+
+trees:
+  - tree_id: tuyen_sinh
+    label: Tuyển sinh
+    priority: 100
+    roots: [/vn/tuyen-sinh]
+    include: ["*/tuyen-sinh/*", "*/thong-tin-tuyen-sinh/*"]
+  - tree_id: dao_tao
+    label: Đào tạo
+    priority: 90
+    roots: [/vn/dao-tao, /vn/chuong-trinh-dao-tao]
+    include: ["*/dao-tao/*", "*/chuong-trinh-dao-tao/*", "*/quy-che/*"]
+  - tree_id: thong_bao_ke_hoach
+    label: Thông báo và kế hoạch
+    priority: 85
+    roots: [/vn/thong-bao, /vn/ke-hoach]
+    include: ["*/thong-bao/*", "*/ke-hoach/*"]
+  - tree_id: tin_tuc
+    label: Tin tức
+    priority: 80
+    roots: [/vn/tin-tuc]
+    include: ["*/tin-tuc/*"]
+  - tree_id: khoa
+    label: Khoa
+    priority: 70
+    include: ["*/khoa-*", "*/html/khoa-*"]
+    subtrees:
+      cntt: ["*/khoa-cong-nghe-thong-tin*", "*/khoa-cntt*"]
+      khmt: ["*/khoa-khoa-hoc-may-tinh*"]
+  - tree_id: phong_trung_tam
+    label: Phòng và trung tâm
+    priority: 65
+    include: ["*/phong-*", "*/trung-tam-*"]
+  - tree_id: khoa_hoc_cong_nghe
+    label: Khoa học công nghệ
+    priority: 60
+    include: ["*/khoa-hoc-cong-nghe/*", "*/nghien-cuu-khoa-hoc/*"]
+  - tree_id: tuyen_dung
+    label: Tuyển dụng
+    priority: 55
+    include: ["*/tuyen-dung/*", "*/co-hoi-viec-lam/*"]
+  - tree_id: sinh_vien_cau_lac_bo
+    label: Sinh viên và câu lạc bộ
+    priority: 50
+    include: ["*/sinh-vien/*", "*/cau-lac-bo/*"]
+  - tree_id: thu_vien_anh
+    label: Thư viện ảnh
+    priority: 45
+    include: ["*/thu-vien-anh/*", "*/album/*", "*/gallery/*"]
+  - tree_id: gioi_thieu
+    label: Giới thiệu
+    priority: 40
+    roots: [/vn/gioi-thieu]
+    include: ["*/gioi-thieu/*", "*/html/gioi-thieu*"]
+
+discovery:
+  sitemap_paths: [/sitemap.xml, /sitemap_index.xml]
+  max_depth: 128
+  max_pages: 5000
+  prefer_sitemap: true
+  follow_pagination: true
+
+crawl:
+  provider: rust
+  strategy: http_first
+  requests_per_second: 0.75
+  concurrency: 2
+  timeout_seconds: 30
+  retries: 3
+  user_agent: "mmrag-ingest/0.1 (+contact: data-team@example.org)"
+  check_robots: true
+  scan_full_page: true
+  wait_for_images: true
+  content_selector: ".irs-blog-single-field .col-md-8"
+  excluded_selector: "nav, footer, .sidebar, .irs-blog-sidebar"
+  soft_404_patterns: [errUpdating, Dữ liệu đang được cập nhật, 404 - File or directory not found]
+
+images:
+  enabled: true
+  min_width: 160
+  min_height: 120
+  max_inference_edge: 1600
+  ocr_provider: rapidocr_onnx
+  ocr_confidence_threshold: 0.80
+  embedding_provider: fastembed
+  clip_model: Qdrant/clip-ViT-B-32-vision
+  vlm_provider: openai
+  vlm_model: gpt-4.1
+  vlm_enabled: false
+  vlm_prompt_version: vision-v1
+  vlm_estimated_cost_per_call_usd: 0.0
+  exclude_patterns: ["*/dnn/*", "*logo*", "*favicon*", "*icon*", "*/assets/*"]
+
+processing:
+  docling_enabled: true
+  document_parser: lite
+  render_visual_pages: false
+  chunk_size: 1600
+  chunk_overlap: 200
+  download_documents: true
+  max_asset_bytes: 50000000
+
+sync:
+  tombstone_after_misses: 3
+  daily_trees: [tin_tuc, thong_bao_ke_hoach, tuyen_sinh]
+  weekly_trees: [dao_tao, khoa, gioi_thieu]
+  deep_reconciliation_days: 30
+
+index:
+  provider: qdrant
+  qdrant_url: http://qdrant:6334
+  text_embedding_provider: fastembed
+  text_embedding_model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  text_dimensions: 384
+  image_dimensions: 512
+  collection: mmrag
+
+identity:
+  enabled: false
+  face_detector: none
+  require_authorization: true
+  require_admin_confirmation: true
+  encrypted_store: true
+  encryption_key_env: MMRAG_BIOMETRIC_KEY
+  observation_retention_days: 90
+  clustering_distance_threshold: 0.32
+  public_identity_search: false
+  allow_upload_identification: false
+  corpus_authorization_evidence: ""
+
+browser:
+  backend: obscura_cdp
+  cdp_url: http://obscura:9222
+  socket: /tmp/mmrag-workers/browser.sock
+
+workers:
+  enabled: true
+  autostart: true
+  python: python3
+  socket_dir: /tmp/mmrag-workers
+  lease_seconds: 300
+  max_attempts: 3
+
+runtime:
+  core: rust
+  shadow_compare: false
